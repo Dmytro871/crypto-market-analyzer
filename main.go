@@ -1,74 +1,181 @@
 package main
 
 import (
-	"bufio"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
 	"github.com/Dmytro871/crypto-market-analyzer/analyzer"
+	"github.com/Dmytro871/crypto-market-analyzer/presentation"
 	"github.com/compilyator/VNTU_GoLang/labs/Lab2Data/cryptomarket"
 )
 
+const (
+	appName     = "crypto-market-analyzer"
+	appVersion  = "1.0.0"
+	variantInfo = "Варіант: Криптовалютний ринок (cryptomarket)"
+)
+
+// PriceGenerator — малий інтерфейс джерела даних для інверсії залежностей та тестування.
+type PriceGenerator interface {
+	Generate(count int, subject string) ([]float64, error)
+	GenerateWithSeed(count int, subject string, seed int64) ([]float64, error)
+}
+
+type cryptoMarketSource struct{}
+
+func (cryptoMarketSource) Generate(count int, subject string) ([]float64, error) {
+	return cryptomarket.Generate(count, subject)
+}
+
+func (cryptoMarketSource) GenerateWithSeed(count int, subject string, seed int64) ([]float64, error) {
+	return cryptomarket.GenerateWithSeed(count, subject, seed)
+}
+
 func main() {
-	var count int
-	fmt.Print("Введіть кількість значень(5-100): ")
-	if _, err := fmt.Scanf("%d", &count); err != nil {
-		fmt.Fprintln(os.Stderr, "Помилка вводу:", err)
-		os.Exit(1)
+	code := run(os.Args[1:], cryptoMarketSource{}, os.Stdout, os.Stderr)
+	os.Exit(code)
+}
+
+func run(args []string, gen PriceGenerator, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "Помилка: не вказано підкоманду. Використовуйте: analyze, help або version.")
+		printUsage(stderr)
+		return 2
 	}
+
+	switch args[0] {
+	case "help", "-h", "--help":
+		if len(args) > 1 {
+			fmt.Fprintln(stderr, "Помилка: підкоманда help не приймає додаткових аргументів.")
+			return 2
+		}
+		printUsage(stdout)
+		return 0
+
+	case "version", "-v", "--version":
+		if len(args) > 1 {
+			fmt.Fprintln(stderr, "Помилка: підкоманда version не приймає додаткових аргументів.")
+			return 2
+		}
+		fmt.Fprintf(stdout, "%s v%s (%s)\n", appName, appVersion, variantInfo)
+		return 0
+
+	case "analyze":
+		return runAnalyze(args[1:], gen, stdout, stderr)
+
+	default:
+		fmt.Fprintf(stderr, "Помилка: невідома підкоманда %q.\n", args[0])
+		printUsage(stderr)
+		return 2
+	}
+}
+
+func runAnalyze(args []string, gen PriceGenerator, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var (
+		count   int
+		subject string
+		seed    int64
+		noColor bool
+	)
+
+	fs.IntVar(&count, "count", 0, "Кількість значень для генерації (від 5 до 100, обов'язковий)")
+	fs.StringVar(&subject, "subject", "", "Назва криптовалюти (непорожній рядок до 100 символів, обов'язковий)")
+	fs.Int64Var(&seed, "seed", 0, "Зерно генератора для відтворюваності (необов'язковий)")
+	fs.BoolVar(&noColor, "no-color", false, "Вимкнути кольорове ANSI-оформлення виводу")
+
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "Використання: %s analyze --count <5..100> --subject <назва> [--seed <число>] [--no-color]\n\nПараметри:\n", appName)
+		fs.PrintDefaults()
+	}
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "Помилка: виявлено зайві позиційні аргументи: %v\n", fs.Args())
+		return 2
+	}
+
+	provided := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		provided[f.Name] = true
+	})
+
+	if !provided["count"] {
+		fmt.Fprintln(stderr, "Помилка аргументів: обов'язковий прапорець --count не вказано.")
+		return 2
+	}
+	if !provided["subject"] {
+		fmt.Fprintln(stderr, "Помилка аргументів: обов'язковий прапорець --subject не вказано.")
+		return 2
+	}
+
 	if count < analyzer.MinCount || count > analyzer.MaxCount {
-		fmt.Fprintf(os.Stderr, "Некоректна кількість значень. Введіть число від %d до %d.\n", analyzer.MinCount, analyzer.MaxCount)
-		os.Exit(1)
-	}
-	fmt.Scanln()
-
-	reader := bufio.NewReader(os.Stdin)
-	fmt.Print("Введіть назву криптовалюти: ")
-	cryptocurrency, err := reader.ReadString('\n')
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "Помилка вводу:", err)
-		os.Exit(1)
-	}
-	cryptocurrency = strings.TrimSpace(cryptocurrency)
-
-	values, err := cryptomarket.Generate(count, cryptocurrency)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "Помилка генерації:", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "Помилка аргументів: --count має бути в межах від %d до %d (отримано %d).\n", analyzer.MinCount, analyzer.MaxCount, count)
+		return 2
 	}
 
-	dataset, err := analyzer.NewCryptoPrices(cryptocurrency, values)
+	cleanedSubject := strings.TrimSpace(subject)
+	if cleanedSubject == "" {
+		fmt.Fprintln(stderr, "Помилка аргументів: --subject не може бути порожнім або складатися лише з пробілів.")
+		return 2
+	}
+	if len([]rune(cleanedSubject)) > analyzer.MaxSubjectLen {
+		fmt.Fprintf(stderr, "Помилка аргументів: довжина --subject перевищує %d символів.\n", analyzer.MaxSubjectLen)
+		return 2
+	}
+	var (
+		values []float64
+		err    error
+	)
+	if provided["seed"] {
+		values, err = gen.GenerateWithSeed(count, cleanedSubject, seed)
+	} else {
+		values, err = gen.Generate(count, cleanedSubject)
+	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Помилка даних:", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "Помилка отримання даних від генератора: %v\n", err)
+		return 1
+	}
+
+	dataset, err := analyzer.NewCryptoPrices(cleanedSubject, values)
+	if err != nil {
+		fmt.Fprintf(stderr, "Помилка валідації даних аналізатором: %v\n", err)
+		return 1
 	}
 
 	report := dataset.Analyze()
 
-	fmt.Printf("Аналіз криптовалюти: %s\n", report.Asset)
-	for _, v := range dataset.Prices() {
-		fmt.Printf("%.2f\n", v)
+	renderer := presentation.NewRenderer(noColor)
+	if err := renderer.RenderReport(stdout, report, dataset.Prices()); err != nil {
+		fmt.Fprintf(stderr, "Помилка виведення звіту: %v\n", err)
+		return 1
 	}
 
-	fmt.Println("Кількість значень за категоріями:")
-	for _, c := range report.Categories {
-		fmt.Printf("%s: %d\n", c.Category, c.Count)
-	}
+	return 0
+}
 
-	fmt.Println("Повторювані значення:")
-	if len(report.Duplicates) == 0 {
-		fmt.Println("Повторюваних значень не знайдено.")
-	} else {
-		for _, d := range report.Duplicates {
-			fmt.Printf("%.2f зустрічається %d раз(и)\n", d.Price, d.Count)
-		}
-	}
-
-	fmt.Printf("Сума значень: %.2f\n", report.Sum)
-	fmt.Printf("Мінімальне значення: %.2f\n", report.Min)
-	fmt.Printf("Максимальне значення: %.2f\n", report.Max)
-	fmt.Printf("Середнє значення: %.2f\n", report.Average)
-	fmt.Printf("Кількість значень вище середнього: %d\n", report.AboveAverageCount)
-	fmt.Printf("Сума значень вище середнього: %.2f\n", report.AboveAverageSum)
+func printUsage(w io.Writer) {
+	fmt.Fprintf(w, "%s — консольна утиліта для аналізу цін криптовалют\n", appName)
+	fmt.Fprintf(w, "%s\n\n", variantInfo)
+	fmt.Fprintln(w, "Використання:")
+	fmt.Fprintf(w, "  %s <підкоманда> [параметри]\n\n", appName)
+	fmt.Fprintln(w, "Доступні підкоманди:")
+	fmt.Fprintln(w, "  analyze   Згенерувати та проаналізувати ціни криптовалюти")
+	fmt.Fprintln(w, "  help      Показати цю довідку")
+	fmt.Fprintln(w, "  version   Показати версію програми та інформацію про варіант")
+	fmt.Fprintln(w, "\nПриклади:")
+	fmt.Fprintf(w, "  go run . -- analyze --count 20 --subject \"Bitcoin\"\n")
+	fmt.Fprintf(w, "  go run . -- analyze --count 15 --subject \"Ethereum\" --seed 42 --no-color\n")
 }
