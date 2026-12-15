@@ -59,6 +59,27 @@ func TestRunCLI(t *testing.T) {
 			wantStdout: "ЗВІТ АНАЛІЗУ КРИПТОВАЛЮТНОГО РИНКУ: Bitcoin",
 		},
 		{
+			name:       "порівняння зі значеннями з --compare",
+			args:       []string{"analyze", "--count", "5", "--subject", "Bitcoin", "--compare", "100,2000,100"},
+			gen:        stubGenerator{values: validPrices},
+			wantCode:   0,
+			wantStdout: "2000.00 дорівнює згенерованому значенню 2000.00",
+		},
+		{
+			name:       "різна кількість значень для порівняння",
+			args:       []string{"analyze", "--count", "5", "--subject", "Bitcoin", "--compare", "100,2000"},
+			gen:        stubGenerator{values: validPrices},
+			wantCode:   0,
+			wantStdout: "Кількість значень різна: згенеровано 5, передано для порівняння 2",
+		},
+		{
+			name:       "некоректне значення у --compare",
+			args:       []string{"analyze", "--count", "5", "--subject", "Bitcoin", "--compare", "100,abc"},
+			gen:        stubGenerator{values: validPrices},
+			wantCode:   2,
+			wantStderr: "некоректний --compare",
+		},
+		{
 			name:       "відсутній обов'язковий прапорець --count",
 			args:       []string{"analyze", "--subject", "Bitcoin"},
 			gen:        stubGenerator{},

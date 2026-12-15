@@ -36,3 +36,25 @@ func TestRenderReport(t *testing.T) {
 		}
 	})
 }
+
+func TestRenderComparison(t *testing.T) {
+	var buf bytes.Buffer
+	renderer := NewRenderer(true)
+	generated := []float64{10, 20, 30}
+	compared := []float64{5, 20, 40}
+
+	if err := renderer.RenderComparison(&buf, generated, compared); err != nil {
+		t.Fatalf("неочікувана помилка рендерингу порівняння: %v", err)
+	}
+
+	out := buf.String()
+	for _, want := range []string{
+		"5.00 менше за згенероване значення 10.00",
+		"20.00 дорівнює згенерованому значенню 20.00",
+		"40.00 більше за згенероване значення 30.00",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("очікувалося входження %q у виводі: %q", want, out)
+		}
+	}
+}

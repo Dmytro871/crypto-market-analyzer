@@ -84,3 +84,30 @@ func (r Renderer) RenderReport(w io.Writer, report analyzer.MarketReport, prices
 	_, err := io.WriteString(w, b.String())
 	return err
 }
+
+// RenderComparison виводить порівняння переданих значень зі згенерованими за індексами.
+func (r Renderer) RenderComparison(w io.Writer, generated, compared []float64) error {
+	var b strings.Builder
+	b.WriteString("5. Порівняння зі згенерованими значеннями:\n")
+	if len(generated) != len(compared) {
+		fmt.Fprintf(&b, "   Кількість значень різна: згенеровано %d, передано для порівняння %d. Порівнюються перші %d пар.\n",
+			len(generated), len(compared), min(len(generated), len(compared)))
+	}
+
+	pairCount := min(len(generated), len(compared))
+	for i := 0; i < pairCount; i++ {
+		var relation string
+		switch {
+		case compared[i] < generated[i]:
+			relation = "менше за згенероване значення"
+		case compared[i] > generated[i]:
+			relation = "більше за згенероване значення"
+		default:
+			relation = "дорівнює згенерованому значенню"
+		}
+		fmt.Fprintf(&b, "   Значення %d: %.2f %s %.2f\n", i+1, compared[i], relation, generated[i])
+	}
+
+	_, err := io.WriteString(w, b.String())
+	return err
+}

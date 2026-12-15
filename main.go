@@ -5,7 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Dmytro871/crypto-market-analyzer/analyzer"
@@ -83,15 +85,17 @@ func runAnalyze(args []string, gen PriceGenerator, stdout, stderr io.Writer) int
 		subject string
 		seed    int64
 		noColor bool
+		compare string
 	)
 
 	fs.IntVar(&count, "count", 0, "Кількість значень для генерації (від 5 до 100, обов'язковий)")
 	fs.StringVar(&subject, "subject", "", "Назва криптовалюти (непорожній рядок до 100 символів, обов'язковий)")
 	fs.Int64Var(&seed, "seed", 0, "Зерно генератора для відтворюваності (необов'язковий)")
 	fs.BoolVar(&noColor, "no-color", false, "Вимкнути кольорове ANSI-оформлення виводу")
+	fs.StringVar(&compare, "compare", "", "Значення через кому для порівняння зі згенерованими (необов'язковий)")
 
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Використання: %s analyze --count <5..100> --subject <назва> [--seed <число>] [--no-color]\n\nПараметри:\n", appName)
+		fmt.Fprintf(stderr, "Використання: %s analyze --count <5..100> --subject <назва> [--seed <число>] [--no-color] [--compare <значення1,значення2,...>]\n\nПараметри:\n", appName)
 		fs.PrintDefaults()
 	}
 
@@ -135,6 +139,17 @@ func runAnalyze(args []string, gen PriceGenerator, stdout, stderr io.Writer) int
 		fmt.Fprintf(stderr, "Помилка аргументів: довжина --subject перевищує %d символів.\n", analyzer.MaxSubjectLen)
 		return 2
 	}
+
+	var compareValues []float64
+	if provided["compare"] {
+		var err error
+		compareValues, err = parseCompareValues(compare)
+		if err != nil {
+			fmt.Fprintf(stderr, "Помилка аргументів: некоректний --compare: %v.\n", err)
+			return 2
+		}
+	}
+
 	var (
 		values []float64
 		err    error
@@ -162,8 +177,27 @@ func runAnalyze(args []string, gen PriceGenerator, stdout, stderr io.Writer) int
 		fmt.Fprintf(stderr, "Помилка виведення звіту: %v\n", err)
 		return 1
 	}
+	if provided["compare"] {
+		if err := renderer.RenderComparison(stdout, dataset.Prices(), compareValues); err != nil {
+			fmt.Fprintf(stderr, "Помилка виведення порівняння: %v\n", err)
+			return 1
+		}
+	}
 
 	return 0
+}
+
+func parseCompareValues(input string) ([]float64, error) {
+	parts := strings.Split(input, ",")
+	values := make([]float64, len(parts))
+	for i, part := range parts {
+		value, err := strconv.ParseFloat(strings.TrimSpace(part), 64)
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil, fmt.Errorf("значення %q не є скінченним числом", strings.TrimSpace(part))
+		}
+		values[i] = value
+	}
+	return values, nil
 }
 
 func printUsage(w io.Writer) {
